@@ -1,0 +1,253 @@
+{
+  "name": "AI Lead Scoring Agent (Local Ollama)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "t",
+      "name": "Execute Workflow",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Sample leads (edit or replace). Last rows are weak leads on purpose.\nreturn [\n {\n  \"json\": {\n   \"name\": \"Arjun Rao\",\n   \"email\": \"arjun@finedge.in\",\n   \"company\": \"FinEdge Pvt Ltd\",\n   \"title\": \"CEO\",\n   \"company_size\": \"120\",\n   \"source\": \"website\",\n   \"message\": \"We need an AI support agent for 50k tickets a month. Budget is approved, around Rs 8 lakh, and we want to start in 3 weeks. Can we get a demo this week?\"\n  }\n },\n {\n  \"json\": {\n   \"name\": \"Priya Menon\",\n   \"email\": \"priya@shopkart.com\",\n   \"company\": \"ShopKart\",\n   \"title\": \"Head of Operations\",\n   \"company_size\": \"300\",\n   \"source\": \"referral\",\n   \"message\": \"Our team wants to automate invoice processing. We have budget this quarter and need a quote by Friday.\"\n  }\n },\n {\n  \"json\": {\n   \"name\": \"David Kim\",\n   \"email\": \"david@brightlabs.io\",\n   \"company\": \"BrightLabs\",\n   \"title\": \"CTO\",\n   \"company_size\": \"80\",\n   \"source\": \"linkedin\",\n   \"message\": \"Evaluating vendors for a RAG chatbot over our internal docs. We must go live before January. Please send pricing and case studies.\"\n  }\n },\n {\n  \"json\": {\n   \"name\": \"Sunita Reddy\",\n   \"email\": \"sunita@medicare.in\",\n   \"company\": \"MediCare Clinics\",\n   \"title\": \"Director\",\n   \"company_size\": \"200\",\n   \"source\": \"website\",\n   \"message\": \"Looking to automate appointment emails. Need a proposal and pricing, decision by end of month.\"\n  }\n },\n {\n  \"json\": {\n   \"name\": \"Rahul Verma\",\n   \"email\": \"rahul@startupz.in\",\n   \"company\": \"StartupZ\",\n   \"title\": \"Founder\",\n   \"company_size\": \"10\",\n   \"source\": \"website\",\n   \"message\": \"Interested in AI automation for our small team. What do you offer? No fixed budget yet.\"\n  }\n },\n {\n  \"json\": {\n   \"name\": \"Meera Iyer\",\n   \"email\": \"meera@edutech.in\",\n   \"company\": \"EduTech\",\n   \"title\": \"Marketing Manager\",\n   \"company_size\": \"40\",\n   \"source\": \"webinar\",\n   \"message\": \"Attended your webinar. Can you share the slides and tell me if this works for education companies?\"\n  }\n },\n {\n  \"json\": {\n   \"name\": \"Tom Wilson\",\n   \"email\": \"tom@logisticsco.com\",\n   \"company\": \"LogisticsCo\",\n   \"title\": \"Operations Lead\",\n   \"company_size\": \"500\",\n   \"source\": \"website\",\n   \"message\": \"We might explore chatbots next year. Just collecting information for now.\"\n  }\n },\n {\n  \"json\": {\n   \"name\": \"Kavya Nair\",\n   \"email\": \"kavya@retailhub.in\",\n   \"company\": \"RetailHub\",\n   \"title\": \"Product Manager\",\n   \"company_size\": \"60\",\n   \"source\": \"referral\",\n   \"message\": \"My manager asked me to look at tools for automating customer emails. Can you send a brochure?\"\n  }\n }\n];"
+      },
+      "id": "s",
+      "name": "Sample Leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Name: {{ $json.name }}\nTitle: {{ $json.title }}\nCompany: {{ $json.company }} (size {{ $json.company_size }})\nSource: {{ $json.source }}\nMessage: {{ $json.message }}",
+        "hasOutputParser": true,
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You are a lead qualification assistant for a company that sells AI automation services (support agents, invoice processing, document chatbots).\nReply with a single JSON object using exactly these keys:\nscore: a whole number from 1 to 10 as text, for example \"8\" (likelihood of becoming a paying customer)\nintent: one lowercase word: buying, researching, support, job_seeker or spam\nbudget_mentioned: \"yes\" or \"no\"\ntimeline: short text, or an empty string\nreason: one short sentence\nnext_action: one short sentence\n\nGuide: 8-10 clear buying intent with budget or a deadline; 5-7 interested but still exploring; 1-4 students, job seekers, support requests, spam, or no buying intent.\nExample: {\"score\":\"9\",\"intent\":\"buying\",\"budget_mentioned\":\"yes\",\"timeline\":\"3 weeks\",\"reason\":\"Approved budget and a deadline.\",\"next_action\":\"Book a demo this week.\"}"
+            }
+          ]
+        }
+      },
+      "id": "c",
+      "name": "Score Lead",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        460,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "model": "llama3.2",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "l",
+      "name": "Ollama Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        400,
+        420
+      ],
+      "credentials": {
+        "ollamaApi": {
+          "id": "REPLACE_ME",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"score\": {\n      \"type\": \"string\"\n    },\n    \"intent\": {\n      \"type\": \"string\"\n    },\n    \"budget_mentioned\": {\n      \"type\": \"string\"\n    },\n    \"timeline\": {\n      \"type\": \"string\"\n    },\n    \"reason\": {\n      \"type\": \"string\"\n    },\n    \"next_action\": {\n      \"type\": \"string\"\n    }\n  }\n}"
+      },
+      "id": "p",
+      "name": "Structured Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        620,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const leads = $('Sample Leads').all();\nconst FREE = ['gmail.com','yahoo.com','hotmail.com','outlook.com','rediffmail.com'];\nconst DM = /\\b(ceo|founder|owner|director|vp|head|chief|cto|cfo|coo)\\b/i;\nconst INTENTS = ['buying','researching','support','job_seeker','spam'];\nreturn $input.all().map((item, i) => {\n  const lead = leads[i].json, o = item.json.output;\n  if (!o) {   // the model output could not be parsed even after retries\n    return { json: { name: lead.name, company: lead.company, title: lead.title, email: lead.email, score: 1, tier: 'cold',\n      intent: 'unknown', budget_mentioned: false, timeline: '', reason: 'Model output could not be parsed - review manually',\n      next_action: 'Review this lead manually', adjustments: [], needs_review: true } };\n  }\n  let score = parseFloat(String(o.score));\n  score = Math.max(1, Math.min(10, Math.round(isFinite(score) ? score : 5)));\n  const intent = String(o.intent || '').toLowerCase().trim().replace(/[ -]/g, '_');\n  const finalIntent = INTENTS.includes(intent) ? intent : 'researching';\n  const adj = [];\n  if (DM.test(lead.title || '')) { score += 1; adj.push('+1 decision-maker title'); }\n  if (FREE.some(d => String(lead.email || '').toLowerCase().endsWith(d))) { score -= 1; adj.push('-1 free email domain'); }\n  if (['support','job_seeker','spam'].includes(finalIntent) && score > 3) { score = 3; adj.push('capped at 3 (intent: ' + finalIntent + ')'); }\n  score = Math.max(1, Math.min(10, score));\n  const tier = score >= 8 ? 'hot' : score >= 5 ? 'warm' : 'cold';\n  return { json: { name: lead.name, company: lead.company, title: lead.title, email: lead.email,\n    score, tier, intent: finalIntent, budget_mentioned: /^(true|yes)/i.test(String(o.budget_mentioned)), timeline: o.timeline || '',\n    reason: o.reason || '', next_action: o.next_action || '', adjustments: adj, needs_review: false } };\n});"
+      },
+      "id": "r",
+      "name": "Apply Rules And Tier",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.tier }}",
+              "rightValue": "hot",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "i",
+      "name": "Is Hot Lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        980,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(it => { const r = it.json; return { json: { ...r,\n  alert: `HOT LEAD (${r.score}/10) - ${r.name} (${r.title}, ${r.company})\\n${r.reason}\\nNext: ${r.next_action}` } }; });\n// Replace this node with a Slack / Telegram / WhatsApp node to send the alert."
+      },
+      "id": "a",
+      "name": "Hot Lead Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(it => ({ json: { ...it.json, action: it.json.tier === 'warm' ? 'add_to_nurture_sequence' : 'low_priority_list' } }));"
+      },
+      "id": "n",
+      "name": "Add To Pipeline",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        320
+      ]
+    }
+  ],
+  "connections": {
+    "Execute Workflow": {
+      "main": [
+        [
+          {
+            "node": "Sample Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Leads": {
+      "main": [
+        [
+          {
+            "node": "Score Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Lead": {
+      "main": [
+        [
+          {
+            "node": "Apply Rules And Tier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Score Lead",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Score Lead",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Rules And Tier": {
+      "main": [
+        [
+          {
+            "node": "Is Hot Lead?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Hot Lead?": {
+      "main": [
+        [
+          {
+            "node": "Hot Lead Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Add To Pipeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

@@ -1,0 +1,322 @@
+{
+  "name": "AI Customer Support Agent v2 (Local Ollama)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "t",
+      "name": "Execute Workflow",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Sample customer messages (edit or replace)\nreturn [\n {\n  \"json\": {\n   \"message\": \"How long does standard shipping take?\"\n  }\n },\n {\n  \"json\": {\n   \"message\": \"Where is my order ORD1001? My email is asha@example.com\"\n  }\n },\n {\n  \"json\": {\n   \"message\": \"My smart watch from order ORD1002 arrived broken. My email is ravi@example.com\"\n  }\n },\n {\n  \"json\": {\n   \"message\": \"This is the third time you have messed up my order! I want a refund NOW or I am calling my lawyer.\"\n  }\n },\n {\n  \"json\": {\n   \"message\": \"Can I talk to a human please?\"\n  }\n },\n {\n  \"json\": {\n   \"message\": \"Do you sell car tyres?\"\n  }\n }\n];"
+      },
+      "id": "s",
+      "name": "Sample Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.message }}",
+        "hasOutputParser": true,
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You read a customer support message for an online electronics store.\nReply with a single JSON object using exactly these keys:\nintent: one lowercase word: faq, order_status, complaint, human_request or other\nsentiment: one lowercase word: angry, neutral or happy\nfaq = general question about shipping, refunds, payment, warranty, passwords. order_status = asking where an order is. complaint = damaged, defective or wrong item. human_request = wants a person.\nExample: {\"intent\":\"faq\",\"sentiment\":\"neutral\"}"
+            }
+          ]
+        }
+      },
+      "id": "c1",
+      "name": "Understand Message",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        420,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "model": "llama3.2",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "l1",
+      "name": "Ollama Model (Understand)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        360,
+        420
+      ],
+      "credentials": {
+        "ollamaApi": {
+          "id": "REPLACE_ME",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"intent\": {\n      \"type\": \"string\"\n    },\n    \"sentiment\": {\n      \"type\": \"string\"\n    }\n  }\n}"
+      },
+      "id": "p1",
+      "name": "Structured Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        560,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const msgs = $('Sample Messages').all();\nconst KB = [\n {t:'Refund policy', c:'Returns are accepted within 30 days of delivery for a full refund. Refunds go to the original payment method within 5-7 business days after we receive the item.', k:'refund return money back'},\n {t:'Shipping times', c:'Standard shipping takes 3-5 business days. Express shipping takes 1-2 business days. Orders ship within 24 hours of payment.', k:'shipping delivery standard express days arrive'},\n {t:'Password reset', c:'Use Forgot password on the login page. The reset link is valid for 30 minutes. After 5 failed attempts the account locks for 15 minutes.', k:'password login reset account locked'},\n {t:'Payment methods', c:'We accept Visa, Mastercard, UPI, net banking and cash on delivery for orders under 10,000 INR.', k:'payment pay card upi cod'},\n {t:'Warranty', c:'Electronics have a 12-month warranty for manufacturing defects. Physical damage is not covered. Share your order ID and photos to claim.', k:'warranty damaged defective broken repair'},\n {t:'Order cancellation', c:'Orders can be cancelled or modified before they ship. After shipping, wait for delivery and start a return.', k:'cancel order change address modify'}];\nconst ORDERS = {\n ORD1001:{email:'asha@example.com',item:'Wireless Earbuds',status:'Shipped',eta:'2026-12-18'},\n ORD1002:{email:'ravi@example.com',item:'Smart Watch',status:'Delivered',eta:'2026-12-10'},\n ORD1003:{email:'meena@example.com',item:'Laptop Stand',status:'Processing',eta:'2026-12-20'}};\nconst STOP = new Set(['the','and','you','your','how','does','what','can','are','for','with','this','that','have','will','from','please','long','take','takes','get','much']);\nconst tok = s => (String(s).toLowerCase().match(/[a-z0-9]+/g) || []).filter(w => w.length > 2 && !STOP.has(w));\nconst INTENTS = ['faq','order_status','complaint','human_request','other'];\nreturn $input.all().map((item, i) => {\n  const message = msgs[i].json.message, o = item.json.output || {};\n  let intent = String(o.intent || '').toLowerCase().trim().replace(/[ -]/g, '_'); if (!INTENTS.includes(intent)) intent = 'other';\n  let sentiment = String(o.sentiment || '').toLowerCase().trim();\n  const orderId = (message.match(/ORD\\d+/i) || [''])[0].toUpperCase();\n  const email = (message.match(/[\\w.+-]+@[\\w-]+\\.[\\w.]+/) || [''])[0].toLowerCase();\n  // rules that do not depend on the small model\n  if (orderId && intent !== 'complaint') intent = 'order_status';\n  if (/\\b(human|agent|person|representative|manager)\\b/i.test(message)) intent = 'human_request';\n  const legal = /(lawyer|legal|court|fraud|scam|police|consumer forum)/i.test(message);\n  if (/(!{2,}|\\bNOW\\b|messed up|worst|furious)/.test(message)) sentiment = 'angry';\n  let action, context = '', ticket_priority = '';\n  if (sentiment === 'angry' || intent === 'human_request' || legal) { action = 'escalate'; }\n  else if (intent === 'complaint') { action = 'ticket'; ticket_priority = 'medium'; }\n  else if (intent === 'order_status') {\n    const ord = ORDERS[orderId];\n    action = 'answer';\n    context = (ord && ord.email === email)\n      ? `Order ${orderId}: ${ord.item}, status ${ord.status}, expected delivery ${ord.eta}.`\n      : 'The order could not be verified. Ask the customer for their order ID and the email address used on the order.';\n  } else {\n    const q = new Set(tok(message));\n    const scored = KB.map(d => ({d, s: tok(d.t + ' ' + d.k + ' ' + d.c).filter(w => q.has(w)).length})).filter(x => x.s >= 2).sort((a, b) => b.s - a.s).slice(0, 2);\n    if (scored.length) { action = 'answer'; context = scored.map(x => x.d.c).join(' '); }\n    else { action = 'ticket'; ticket_priority = 'low'; }\n  }\n  return { json: { message, intent, sentiment, action, context, ticket_priority } };\n});"
+      },
+      "id": "d",
+      "name": "Decide And Gather",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "answer",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if",
+      "name": "Can Answer Directly?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        920,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.message }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "=You are Nova, a friendly customer support agent. Answer ONLY using the context below, in 2 or 3 short sentences. If the context says the order could not be verified, politely ask for the order ID and registered email. Never invent policies.\n\nCONTEXT:\n{{ $json.context }}"
+            }
+          ]
+        }
+      },
+      "id": "c2",
+      "name": "Draft Reply",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        1140,
+        100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "model": "llama3.2",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "l2",
+      "name": "Ollama Model (Reply)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        340
+      ],
+      "credentials": {
+        "ollamaApi": {
+          "id": "REPLACE_ME",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rel = $('Decide And Gather').all().filter(x => x.json.action === 'answer');\nreturn $input.all().map((it, i) => ({ json: { message: rel[i].json.message, intent: rel[i].json.intent, action: 'answered',\n  reply: String(it.json.text || '').trim() || 'Sorry, I could not generate a reply. A human agent will follow up.' } }));"
+      },
+      "id": "f",
+      "name": "Format Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1380,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(it => {\n  const r = it.json;\n  if (r.action === 'escalate') return { json: { message: r.message, intent: r.intent, action: 'escalated_to_human',\n    reply: 'I am sorry for the trouble. I have passed this to a human agent who will contact you shortly.' } };\n  const id = 'TKT-' + Math.random().toString(36).slice(2, 8).toUpperCase();\n  return { json: { message: r.message, intent: r.intent, action: 'ticket_created', ticket_id: id, priority: r.ticket_priority,\n    reply: `I could not resolve this directly, so I created ticket ${id}. Our team will get back to you.` } };\n});"
+      },
+      "id": "h",
+      "name": "Escalate Or Create Ticket",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        320
+      ]
+    }
+  ],
+  "connections": {
+    "Execute Workflow": {
+      "main": [
+        [
+          {
+            "node": "Sample Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Messages": {
+      "main": [
+        [
+          {
+            "node": "Understand Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Understand Message": {
+      "main": [
+        [
+          {
+            "node": "Decide And Gather",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Model (Understand)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Understand Message",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Understand Message",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide And Gather": {
+      "main": [
+        [
+          {
+            "node": "Can Answer Directly?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Answer Directly?": {
+      "main": [
+        [
+          {
+            "node": "Draft Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Escalate Or Create Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft Reply": {
+      "main": [
+        [
+          {
+            "node": "Format Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Model (Reply)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Draft Reply",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

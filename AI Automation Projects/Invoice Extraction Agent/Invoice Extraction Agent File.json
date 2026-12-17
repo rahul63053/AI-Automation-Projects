@@ -1,0 +1,162 @@
+{
+  "name": "AI Invoice Extraction Agent (Local Ollama)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "trigger",
+      "name": "Execute Workflow",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Two sample invoices (text copied from PDFs). inv6 has a WRONG printed total on purpose.\nreturn [\n { json: { file: 'inv1.pdf', invoice_text: `Sri Lakshmi Traders\nTAX INVOICE\nInvoice No: INV-2026-0142\nDate: 12 Nov 2026\nBill To: Sample Customer, Hyderabad\nDescription Qty Unit Price Amount\nRice bags (25kg) 10 Rs. 1200 Rs. 12000\nCooking oil (15L) 5 Rs. 1500 Rs. 7500\nSubtotal: Rs. 19500\nGST 18%: Rs. 3510\nTOTAL: Rs. 23010` } },\n { json: { file: 'inv6.pdf', invoice_text: `Metro Office Supplies\nTAX INVOICE\nInvoice No: MOS-3310\nDate: 15 Nov 2026\nBill To: Sample Customer, Hyderabad\nDescription Qty Unit Price Amount\nA4 Paper ream 10 Rs. 280 Rs. 2800\nBall pens 20 Rs. 15 Rs. 300\nSubtotal: Rs. 3100\nGST 18%: Rs. 558\nTOTAL: Rs. 3858` } }\n];"
+      },
+      "id": "samples",
+      "name": "Sample Invoices",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.invoice_text }}",
+        "hasOutputParser": true,
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You extract data from invoice text. Fill every field of the schema.\n- date must be YYYY-MM-DD (if written DD/MM/YYYY, the first number is the day)\n- currency: INR for Rs./Rupees, otherwise the 3-letter code (USD, EUR)\n- numbers must be plain numbers without currency symbols or commas\n- copy numbers exactly as printed; do NOT calculate or fix them\n- use null for missing values"
+            }
+          ]
+        }
+      },
+      "id": "chain",
+      "name": "Extract Invoice Data",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        460,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "model": "llama3.2",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "llm",
+      "name": "Ollama Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        400,
+        420
+      ],
+      "credentials": {
+        "ollamaApi": {
+          "id": "REPLACE_ME",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"vendor\": {\n      \"type\": \"string\"\n    },\n    \"invoice_number\": {\n      \"type\": \"string\"\n    },\n    \"date\": {\n      \"type\": \"string\"\n    },\n    \"currency\": {\n      \"type\": \"string\"\n    },\n    \"line_items\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"description\": {\n            \"type\": \"string\"\n          },\n          \"quantity\": {\n            \"type\": \"number\"\n          },\n          \"unit_price\": {\n            \"type\": \"number\"\n          },\n          \"amount\": {\n            \"type\": \"number\"\n          }\n        }\n      }\n    },\n    \"subtotal\": {\n      \"type\": \"number\"\n    },\n    \"tax\": {\n      \"type\": \"number\"\n    },\n    \"total\": {\n      \"type\": \"number\"\n    }\n  },\n  \"required\": [\n    \"vendor\",\n    \"invoice_number\",\n    \"date\",\n    \"line_items\",\n    \"total\"\n  ]\n}"
+      },
+      "id": "parser",
+      "name": "Structured Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        600,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const files = $('Sample Invoices').all();\nconst tol = 0.5;\nconst n = (x) => { const v = Number(x); return (x === null || x === undefined || x === '' || !isFinite(v)) ? null : v; };\nreturn $input.all().map((item, i) => {\n  const d = item.json.output || {};\n  const items = (d.line_items || []).map(l => ({\n    description: String(l.description || ''), quantity: n(l.quantity), unit_price: n(l.unit_price), amount: n(l.amount) }));\n  const inv = { vendor: d.vendor || '', invoice_number: d.invoice_number || '', date: d.date || '',\n    currency: String(d.currency || '').toUpperCase(), subtotal: n(d.subtotal), tax: n(d.tax), total: n(d.total) };\n  const issues = [];\n  for (const f of ['vendor','invoice_number','date','total']) if (inv[f] === '' || inv[f] === null) issues.push('Missing ' + f);\n  if (inv.date && !/^\\d{4}-\\d{2}-\\d{2}$/.test(inv.date)) issues.push('Date not in YYYY-MM-DD format: ' + inv.date);\n  if (!items.length) issues.push('No line items found');\n  for (const l of items) {\n    if (l.quantity !== null && l.unit_price !== null && l.amount !== null && Math.abs(l.quantity * l.unit_price - l.amount) > tol)\n      issues.push(`Line '${l.description}': ${l.quantity} x ${l.unit_price} = ${l.quantity * l.unit_price}, but amount is ${l.amount}`);\n  }\n  const amts = items.map(l => l.amount).filter(a => a !== null);\n  const sum = amts.reduce((a, b) => a + b, 0);\n  const tax = inv.tax || 0;\n  if (amts.length && inv.subtotal !== null && Math.abs(sum - inv.subtotal) > tol)\n    issues.push(`Line items sum to ${sum}, but subtotal is ${inv.subtotal}`);\n  if (inv.subtotal !== null && inv.total !== null && Math.abs(inv.subtotal + tax - inv.total) > tol)\n    issues.push(`Subtotal ${inv.subtotal} + tax ${tax} = ${inv.subtotal + tax}, but total is ${inv.total}`);\n  return { json: { file: files[i] ? files[i].json.file : '', ...inv, line_items: items,\n                   status: issues.length ? 'needs_review' : 'ok', issues } };\n});"
+      },
+      "id": "validate",
+      "name": "Validate Totals",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "Execute Workflow": {
+      "main": [
+        [
+          {
+            "node": "Sample Invoices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Invoices": {
+      "main": [
+        [
+          {
+            "node": "Extract Invoice Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Invoice Data": {
+      "main": [
+        [
+          {
+            "node": "Validate Totals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Extract Invoice Data",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Extract Invoice Data",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

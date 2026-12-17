@@ -1,0 +1,354 @@
+{
+  "name": "Document Q&A Chatbot RAG (Local Ollama)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "t",
+      "name": "Execute Workflow",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { ollama_url: 'http://localhost:11434', embed_model: 'nomic-embed-text' } }];\n// If n8n runs in Docker, change ollama_url to http://host.docker.internal:11434"
+      },
+      "id": "cfg",
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const docs = {\n \"employee_leave_policy.txt\": \"Employee Leave Policy\\n\\nEvery employee gets 12 casual leaves, 15 earned leaves and 10 sick leaves per year.\\nA medical certificate is required if sick leave extends beyond 2 consecutive days.\\n\\nLeave requests must be submitted at least 2 working days in advance and approved by the reporting manager.\\nUp to 10 earned leaves can be carried forward to the next year. Casual and sick leaves do not carry forward.\\n\\nMaternity leave is 26 weeks. Paternity leave is 5 days and must be taken within 3 months of the birth of the child.\",\n \"returns_policy.txt\": \"Returns and Refund Policy\\n\\nCustomers can return items within 30 days of delivery. The item must be unused and in its original packaging.\\n\\nRefunds are issued to the original payment method within 5 to 7 business days after we receive the returned item.\\nFor cash on delivery orders, the refund is sent to the bank account or UPI ID shared by the customer.\\n\\nIf the product is defective or damaged on arrival, return pickup is free.\\nIf the customer changes their mind, a return shipping fee of Rs. 80 is deducted from the refund.\\n\\nGift cards and opened software products cannot be returned.\",\n \"shipping_policy.txt\": \"Shipping Policy\\n\\nStandard shipping takes 3 to 5 business days. Express shipping takes 1 to 2 business days.\\nOrders are shipped within 24 hours of successful payment.\\n\\nShipping is free for orders above Rs. 999. For orders below Rs. 999, a flat shipping fee of Rs. 60 applies.\\nCash on delivery is available for orders under Rs. 10,000 and carries an extra fee of Rs. 40.\\n\\nA tracking link is sent by SMS and email within 24 hours of dispatch.\\nWe currently do not ship outside India. International shipping is not available.\",\n \"warranty_policy.txt\": \"Warranty Policy\\n\\nAll electronics carry a 12-month warranty that covers manufacturing defects.\\nPhysical damage and water damage are not covered under warranty.\\n\\nTo make a warranty claim, the customer must share the order ID and clear photos of the product by email to support.\\nRepairs usually take 7 to 10 working days. If a repair is not possible within 15 days, we replace the product.\\n\\nAn extended warranty of 24 months is available at 10 percent of the product price. It must be purchased within 30 days of delivery.\"\n};\nfunction chunk(text, size = 300, overlap = 60) {\n  const units = text.split(/(?<=[.!?])\\s+|\\n+/).map(s => s.trim()).filter(Boolean);\n  const out = []; let cur = [];\n  for (const u of units) {\n    if (cur.length && cur.join(' ').length + u.length > size) {\n      out.push(cur.join(' '));\n      const keep = []; let n = 0;\n      for (let i = cur.length - 1; i >= 0; i--) { if (n + cur[i].length > overlap) break; keep.unshift(cur[i]); n += cur[i].length; }\n      cur = keep;\n    }\n    cur.push(u);\n  }\n  if (cur.length) out.push(cur.join(' '));\n  return out;\n}\nconst items = [];\nfor (const [source, text] of Object.entries(docs))\n  chunk(text).forEach((t, i) => items.push({ json: { source, chunk_id: i + 1, text: t } }));\nreturn items;"
+      },
+      "id": "chk",
+      "name": "Chunks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.ollama_url }}/api/embed",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { model: $('Config').first().json.embed_model, input: $json.text } }}",
+        "options": {}
+      },
+      "id": "e1",
+      "name": "Embed Chunks",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        600,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const norm = v => { const m = Math.sqrt(v.reduce((a, b) => a + b * b, 0)) || 1; return v.map(x => x / m); };\nconst chunks = $('Chunks').all();\nconst embs = $input.all();\nconst index = chunks.map((c, i) => ({ source: c.json.source, chunk_id: c.json.chunk_id, text: c.json.text, emb: norm(embs[i].json.embeddings[0]) }));\nreturn [{ json: { index } }];"
+      },
+      "id": "idx",
+      "name": "Build Index",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Edit these questions. The last one is NOT in the documents, so the bot should refuse.\nconst qs = [\n  'How long does standard shipping take?',\n  'How long does a refund take?',\n  'Does the warranty cover water damage?',\n  'How many earned leaves can be carried forward?',\n  'What is the CEO salary?'\n];\nreturn qs.map(q => ({ json: { question: q } }));"
+      },
+      "id": "qs",
+      "name": "Questions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.ollama_url }}/api/embed",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { model: $('Config').first().json.embed_model, input: $json.question } }}",
+        "options": {}
+      },
+      "id": "e2",
+      "name": "Embed Question",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const norm = v => { const m = Math.sqrt(v.reduce((a, b) => a + b * b, 0)) || 1; return v.map(x => x / m); };\nconst index = $('Build Index').first().json.index;\nconst MIN_SCORE = 0.45, TOP_K = 3;   // below MIN_SCORE the bot refuses without calling the LLM\nconst qs = $('Questions').all();\nreturn $input.all().map((item, i) => {\n  const qv = norm(item.json.embeddings[0]);\n  const top = index.map(c => ({ source: c.source, chunk_id: c.chunk_id, text: c.text, score: c.emb.reduce((s, x, j) => s + x * qv[j], 0) }))\n    .sort((a, b) => b.score - a.score).slice(0, TOP_K);\n  return { json: {\n    question: qs[i].json.question,\n    relevant: top[0].score >= MIN_SCORE,\n    best_score: Number(top[0].score.toFixed(3)),\n    sources: top.map(s => ({ source: s.source, chunk_id: s.chunk_id, score: Number(s.score.toFixed(3)) })),\n    context: top.map(s => `[${s.source}#${s.chunk_id}] ${s.text}`).join('\\n\\n')\n  }};\n});"
+      },
+      "id": "ret",
+      "name": "Retrieve Top Chunks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1400,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.relevant }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if",
+      "name": "Relevant Context Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.question }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "=You answer questions using ONLY the context below.\n- Be concise and accurate. Quote numbers exactly as written.\n- After each fact, cite the source like [file.txt#2].\n- If the answer is not in the context, reply exactly: I don't know based on the provided documents.\n\nCONTEXT:\n{{ $json.context }}"
+            }
+          ]
+        }
+      },
+      "id": "chain",
+      "name": "Answer From Context",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        1840,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "model": "llama3.2",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "llm",
+      "name": "Ollama Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        1800,
+        340
+      ],
+      "credentials": {
+        "ollamaApi": {
+          "id": "REPLACE_ME",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rel = $('Retrieve Top Chunks').all().filter(x => x.json.relevant);\nreturn $input.all().map((it, i) => {\n  const r = rel[i].json; const ans = String(it.json.text || '').trim();\n  return { json: { question: r.question, answer: ans, answered: !/don't know/i.test(ans), best_score: r.best_score,\n                   sources: r.sources.map(s => `${s.source}#${s.chunk_id} (${s.score})`) } };\n});"
+      },
+      "id": "fmt",
+      "name": "Format Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2100,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(it => ({ json: { question: it.json.question,\n  answer: \"I don't know based on the provided documents.\", answered: false, best_score: it.json.best_score,\n  sources: it.json.sources.map(s => `${s.source}#${s.chunk_id} (${s.score})`) } }));"
+      },
+      "id": "ref",
+      "name": "Refuse (Not In Documents)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1840,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Execute Workflow": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chunks": {
+      "main": [
+        [
+          {
+            "node": "Embed Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embed Chunks": {
+      "main": [
+        [
+          {
+            "node": "Build Index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Index": {
+      "main": [
+        [
+          {
+            "node": "Questions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Questions": {
+      "main": [
+        [
+          {
+            "node": "Embed Question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embed Question": {
+      "main": [
+        [
+          {
+            "node": "Retrieve Top Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retrieve Top Chunks": {
+      "main": [
+        [
+          {
+            "node": "Relevant Context Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Relevant Context Found?": {
+      "main": [
+        [
+          {
+            "node": "Answer From Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refuse (Not In Documents)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer From Context": {
+      "main": [
+        [
+          {
+            "node": "Format Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Answer From Context",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

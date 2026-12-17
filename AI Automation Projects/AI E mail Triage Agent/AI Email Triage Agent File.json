@@ -1,0 +1,166 @@
+{
+  "name": "AI Email Triage Agent v2 (Local Ollama)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "t",
+      "name": "Execute Workflow",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Sample emails (edit or replace with your own)\nreturn [\n {\n  \"json\": {\n   \"from\": \"maya@shopmail.in\",\n   \"subject\": \"Order not delivered\",\n   \"body\": \"Hi, I ordered earbuds 10 days ago and tracking has not moved. Can you check?\"\n  }\n },\n {\n  \"json\": {\n   \"from\": \"buyer@retailco.in\",\n   \"subject\": \"Bulk order inquiry\",\n   \"body\": \"We want to buy 500 units of your smart watch. Please share bulk pricing and delivery timeline.\"\n  }\n },\n {\n  \"json\": {\n   \"from\": \"ceo@clientfirm.com\",\n   \"subject\": \"URGENT: payment gateway down\",\n   \"body\": \"Customers cannot pay on our checkout since 10am. We are losing orders. Need help immediately.\"\n  }\n },\n {\n  \"json\": {\n   \"from\": \"safety@user.com\",\n   \"subject\": \"Battery overheating\",\n   \"body\": \"My device battery became very hot and smoked. This is a safety risk.\"\n  }\n },\n {\n  \"json\": {\n   \"from\": \"promo@win-prizes.biz\",\n   \"subject\": \"You won 1,000,000 rupees!!!\",\n   \"body\": \"Click this link now to claim your prize. Limited time!!!\"\n  }\n },\n {\n  \"json\": {\n   \"from\": \"rahul@startup.io\",\n   \"subject\": \"Partnership / reseller\",\n   \"body\": \"We run 12 stores in Hyderabad and would like to become a reseller. What are the terms?\"\n  }\n }\n];"
+      },
+      "id": "s",
+      "name": "Sample Emails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=From: {{ $json.from }}\nSubject: {{ $json.subject }}\n\n{{ $json.body }}",
+        "hasOutputParser": true,
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You are an email triage assistant for an online electronics store.\nReply with a single JSON object using exactly these keys:\ncategory: one lowercase word: sales, support, urgent or spam\npriority: low, medium or high\nconfidence: a number from 0 to 1 as text, for example \"0.9\"\nsummary: one short sentence\nreply: a short polite draft reply (empty string for spam)\n\nsales = buying, bulk orders, quotes, partnerships, demos. support = normal questions about orders, refunds, accounts. urgent = outages, legal threats, safety risks, double charges. spam = scams and unwanted promotions.\nExample: {\"category\":\"support\",\"priority\":\"low\",\"confidence\":\"0.9\",\"summary\":\"Customer asks about a refund.\",\"reply\":\"Hi, thanks for writing. Your refund takes 5-7 business days.\"}"
+            }
+          ]
+        }
+      },
+      "id": "c",
+      "name": "Triage Email",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        460,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "model": "llama3.2",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "l",
+      "name": "Ollama Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        400,
+        420
+      ],
+      "credentials": {
+        "ollamaApi": {
+          "id": "REPLACE_ME",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"category\": {\n      \"type\": \"string\"\n    },\n    \"priority\": {\n      \"type\": \"string\"\n    },\n    \"confidence\": {\n      \"type\": \"string\"\n    },\n    \"summary\": {\n      \"type\": \"string\"\n    },\n    \"reply\": {\n      \"type\": \"string\"\n    }\n  }\n}"
+      },
+      "id": "p1",
+      "name": "Structured Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        620,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const emails = $('Sample Emails').all();\nconst CATS = ['sales','support','urgent','spam'], PRIS = ['low','medium','high'];\nconst URGENT = /(outage|legal|court|lawyer|overheat|smoke|asap|immediately|charged twice|500 errors)/i;   // safety net for a small model\nreturn $input.all().map((item, i) => {\n  const e = emails[i].json, o = item.json.output;\n  if (!o) return { json: { from: e.from, subject: e.subject, category: 'support', priority: 'medium', confidence: 0, summary: 'Model output could not be parsed',\n    draft_reply: '', needs_review: true, action: 'send_to_human_review' } };\n  let category = String(o.category || '').toLowerCase().trim();\n  if (!CATS.includes(category)) category = 'support';\n  if (category !== 'spam' && URGENT.test(e.subject + ' ' + e.body)) category = 'urgent';\n  let priority = String(o.priority || '').toLowerCase().trim(); if (!PRIS.includes(priority)) priority = 'medium';\n  let confidence = parseFloat(String(o.confidence)); if (confidence > 1 && confidence <= 100) confidence = confidence / 100;   // handles '85%'\n  confidence = isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : 0.5;\n  const needs_review = category === 'urgent' || confidence < 0.7;\n  return { json: { from: e.from, subject: e.subject, category, priority, confidence, summary: o.summary || '',\n    draft_reply: category === 'spam' ? '' : (o.reply || ''), needs_review,\n    action: needs_review ? 'send_to_human_review' : (category === 'spam' ? 'discard' : 'ready_for_approval') } };\n});"
+      },
+      "id": "g",
+      "name": "Guardrails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "Execute Workflow": {
+      "main": [
+        [
+          {
+            "node": "Sample Emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Emails": {
+      "main": [
+        [
+          {
+            "node": "Triage Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Triage Email": {
+      "main": [
+        [
+          {
+            "node": "Guardrails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Triage Email",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Triage Email",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
